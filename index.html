@@ -222,7 +222,7 @@ function render(){
   const v=$('#view');
   v.innerHTML=UI.tab==='fotos'?vFotos():UI.tab==='produkte'?vProdukte():UI.tab==='verkauf'?vVerkauf():UI.tab==='markt'?vMarkt():vMehr();
   const bar=$('#selbar');
-  if(UI.tab==='fotos'&&UI.sel.length){bar.classList.remove('hidden');bar.innerHTML=`<button class="pri" data-act="selNew">Neues Produkt (${UI.sel.length})</button><button data-act="selAssign">Zu Produkt …</button><button class="danger" data-act="selDel">Löschen</button><button data-act="selClear">Abbrechen</button>`}
+  if(UI.tab==='fotos'&&UI.sel.length){bar.classList.remove('hidden');bar.innerHTML=`<button class="pri" data-act="selNew">${UI.sel.length>1?'Ein Stück ('+UI.sel.length+' Fotos)':'Neues Produkt'}</button>${UI.sel.length>1?`<button class="pri" data-act="selEach">Jedes Foto einzeln (${UI.sel.length})</button>`:''}<button data-act="selAssign">Zu Produkt …</button><button class="danger" data-act="selDel">Löschen</button><button data-act="selClear">Abbrechen</button>`}
   else bar.classList.add('hidden');
   document.body.style.paddingBottom=UI.sel.length&&UI.tab==='fotos'?'150px':'84px';
 }
@@ -234,7 +234,7 @@ function vFotos(){
   <div class="row" style="margin-bottom:10px"><button class="pri grow" data-act="cam">Foto aufnehmen</button><button class="grow" data-act="gal">Aus Galerie wählen</button></div>
   ${UI.busy?`<p class="box">${esc(UI.busy)}</p>`:''}
   <div class="seg" style="margin-bottom:10px"><button data-act="pv" data-v="neu" class="${UI.photoView==='neu'?'on':''}">Unsortiert (${neu.length})</button><button data-act="pv" data-v="alle" class="${UI.photoView==='alle'?'on':''}">Alle (${all.length})</button></div>
-  <p class="mut small">Tippe alle Fotos an, die zum selben Stück gehören, und mach daraus ein Produkt. Die Nummer wird automatisch vergeben.</p>
+  <p class="mut small">Fotos antippen, dann wählen: <b>„Ein Stück“</b>, wenn alle Fotos dasselbe Stück zeigen (eine Nummer). <b>„Jedes Foto einzeln“</b>, wenn es verschiedene Stücke sind (jedes bekommt eine eigene Nummer, z. B. SA-001, SA-002, SA-003). Das geht auch nachträglich unter „Alle“.</p>
   ${list.length?`<div class="pgrid">${list.map(f=>{const i=UI.sel.indexOf(f.id);const p=S.products.get(f.product);
     return `<button class="ph ${i>=0?'sel':''}" data-act="pick" data-id="${esc(f.id)}" aria-label="Foto auswählen"><img loading="lazy" alt="" src="${esc(imgSrc(f))}">${i>=0?`<span class="chk">${i+1}</span>`:''}${p?`<span class="tag">${esc(p.code)}</span>`:''}</button>`}).join('')}</div>`
   :`<div class="empty">${UI.photoView==='neu'&&all.length?'Alle Fotos sind einem Produkt zugeordnet.':'Noch keine Fotos. Lade die Bilder aus der Galerie hoch, du kannst viele auf einmal auswählen.'}</div>`}`;
@@ -297,6 +297,32 @@ function vMehr(){
   <p class="mut small">${mode==='db'?'Die Daten liegen sicher in deinem Claude-Konto und sind auf jedem Gerät gleich, auf dem du diese Seite öffnest.':'Die Daten liegen nur in diesem Browser. Mach regelmäßig ein Backup.'}</p>`;
 }
 
+/* ---------- Jedes Foto ein eigenes Produkt ---------- */
+async function eachOwn(ids,tpl){
+  // tpl: Vorlage für unsortierte Fotos. Bereits zugeordnete Fotos übernehmen die Daten ihres Produkts.
+  const made=[];const groups={};
+  for(const id of ids){const f=S.photos.get(id);if(!f)continue;const pid=f.product&&S.products.has(f.product)?f.product:'';(groups[pid]=groups[pid]||[]).push(f)}
+  for(const [pid,fs] of Object.entries(groups)){
+    let list=fs.sort((a,b)=>(a.at||0)-(b.at||0));
+    if(pid){const src=S.products.get(pid);const all=photosOf(pid);if(all.length===list.length)list=list.slice(1);/* erstes Foto bleibt beim bisherigen Produkt */
+      for(const f of list){const n=nextCode(src.cat),np={...src,id:uid(),num:n.num,code:n.code,qty:1,status:'verfügbar',cover:'',created:Date.now(),updated:Date.now()};delete np.soldAt;await put('products',np.id,np);await put('photos',f.id,{...f,product:np.id});made.push(np.code)}
+    }else for(const f of list){const n=nextCode(tpl.cat),np={status:'verfügbar',...tpl,id:uid(),num:n.num,code:n.code,created:Date.now(),updated:Date.now()};await put('products',np.id,np);await put('photos',f.id,{...f,product:np.id});made.push(np.code)}
+  }
+  UI.sel=[];render();
+  toast(made.length?`${made.length} Produkte angelegt: ${made[0]}${made.length>1?' bis '+made[made.length-1]:''}`:'Nichts zu tun: ein Produkt behält immer mindestens ein Foto');
+}
+function eachDlg(ids){
+  const loose=ids.filter(id=>{const f=S.photos.get(id);return f&&!(f.product&&S.products.has(f.product))}),done=ids.length-loose.length;
+  const cat=S.cats.some(c=>c.p===UI.lastCat)?UI.lastCat:S.cats[0].p;
+  openDlg('Jedes Foto einzeln',`<p>Aus ${ids.length} Fotos werden einzelne Produkte mit fortlaufenden Nummern.</p>
+  ${done?`<p class="mut small">${done} Foto(s) gehören schon zu einem Produkt. Sie bekommen eigene Nummern und übernehmen Kategorie, Bezeichnung und Preis von dort. Das erste Foto bleibt beim bisherigen Produkt.</p>`:''}
+  ${loose.length?`<p class="mut small">Für die ${loose.length} unsortierten Fotos:</p><div class="two"><div><label for="bc">Kategorie</label><select id="bc">${S.cats.map(c=>`<option value="${esc(c.p)}" ${c.p===cat?'selected':''}>${esc(c.p)} · ${esc(c.n)}</option>`).join('')}</select></div><div><label>Nummern</label><div class="code big2" id="bcode"></div></div></div>
+  <label for="bn">Bezeichnung (für alle, optional)</label><input id="bn" placeholder="z. B. Bär mit Glitzer"><label for="bp">Preis pro Stück (€, optional)</label><input id="bp" inputmode="decimal" placeholder="später einzeln anpassbar">`:''}
+  <button class="pri" style="width:100%;margin-top:14px" id="bok">${ids.length} Produkte anlegen</button>`);
+  const upd=()=>{const el=$('#bcode');if(!el)return;const c=$('#bc').value,n=nextCode(c);el.textContent=n.code+(loose.length>1?' bis '+c+'-'+String(n.num+loose.length-1).padStart(3,'0'):'')};
+  if(loose.length){upd();$('#bc').onchange=upd}
+  $('#bok').onclick=async()=>{const tpl=loose.length?{cat:$('#bc').value,name:$('#bn').value.trim(),price:num($('#bp').value),qty:1,material:'',size:'',cost:'',notes:''}:{};if(tpl.cat){UI.lastCat=tpl.cat;try{localStorage.setItem('ep_cat',tpl.cat)}catch(e){}}closeDlg();await eachOwn(ids,tpl)};
+}
 /* ---------- Kategorien ---------- */
 const cleanP=v=>String(v||'').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,3);
 function suggestP(name){const w=String(name).toUpperCase().replace(/Ä/g,'AE').replace(/Ö/g,'OE').replace(/Ü/g,'UE').replace(/ß/g,'SS').replace(/[^A-Z0-9 ]/g,'').trim().split(/\s+/).filter(Boolean);
@@ -343,6 +369,7 @@ function editProduct(id,preset=[]){
   <div><label for="eq">Stück</label><input id="eq" type="number" min="0" inputmode="numeric" value="${esc(p.qty)}"></div></div>
   <label>Fotos <span class="mut small">(erstes oder mit Stern = Titelbild)</span></label><div class="pgrid" id="ephotos"></div>
   <div class="row" style="margin-top:6px"><button class="grow" id="eAddCam">Foto aufnehmen</button><button class="grow" id="eAddGal">Aus Galerie</button></div>
+  <div id="emulti" class="box hidden" style="margin-top:8px"><b id="emq"></b><div class="row" style="margin-top:8px"><button class="grow" id="em1">Ein Stück, mehrere Fotos</button><button class="pri grow" id="emN">Verschiedene Stücke, je eine Nummer</button></div></div>
   <label for="em">Farben / Material</label><input id="em" value="${esc(p.material)}" placeholder="z. B. Blau, Gold, Trockenblumen">
   <div class="two"><div><label for="es">Maße</label><input id="es" value="${esc(p.size)}" placeholder="z. B. 5 × 3 cm"></div>
   <div><label for="ek">Materialkosten (€)</label><input id="ek" inputmode="decimal" value="${esc(p.cost)}" placeholder="optional"></div></div>
@@ -359,7 +386,12 @@ function editProduct(id,preset=[]){
   $('#enx').onclick=()=>$('#enew').classList.add('hidden');
   $('#enok').onclick=async()=>{const np=cleanP($('#enp').value),err=await addCat($('#enn').value,np);if(err){toast(err);return}
     $('#ec').innerHTML=catOpts(np);lastSel=np;$('#ecode').textContent=codeFor(np);$('#enew').classList.add('hidden');toast('Kategorie '+np+' angelegt')};
-  const addFrom=inp=>{camTarget=ids=>{draft.push(...ids);if(dlg.open)drawPh()};$(inp).click()};
+  const addFrom=inp=>{camTarget=ids=>{if(!dlg.open)return;if(ids.length>1&&isNew&&!draft.length){pendingMulti=ids;$('#emq').textContent=`Du hast ${ids.length} Fotos gewählt. Zeigen sie ein Stück oder verschiedene Stücke?`;$('#emulti').classList.remove('hidden')}else{draft.push(...ids);drawPh()}};$(inp).click()};
+  let pendingMulti=[];
+  $('#em1').onclick=()=>{draft.push(...pendingMulti);pendingMulti=[];$('#emulti').classList.add('hidden');drawPh()};
+  $('#emN').onclick=async()=>{const ids=pendingMulti;pendingMulti=[];const cat=$('#ec').value==='__new'?p.cat:$('#ec').value;
+    const tpl={cat,name:$('#en').value.trim(),price:num($('#ep').value),qty:1,material:$('#em').value.trim(),size:$('#es').value.trim(),cost:$('#ek').value.trim()?num($('#ek').value):'',notes:$('#eno').value.trim()};
+    closeDlg();await eachOwn(ids,tpl)};
   $('#eAddCam').onclick=()=>addFrom('#fCam');$('#eAddGal').onclick=()=>addFrom('#fGal');
   $('#eSave').onclick=async()=>{
     const cat=$('#ec').value;
@@ -785,6 +817,7 @@ document.addEventListener('click',async e=>{
   else if(a==='pick'){const i=UI.sel.indexOf(id);i>=0?UI.sel.splice(i,1):UI.sel.push(id);render()}
   else if(a==='selClear'){UI.sel=[];render()}
   else if(a==='selNew')editProduct(null,[...UI.sel]);
+  else if(a==='selEach')eachDlg([...UI.sel]);
   else if(a==='selAssign'){if(!S.products.size)toast('Noch keine Produkte – tippe „Neues Produkt“.');else assignDlg()}
   else if(a==='selDel')ask(UI.sel.length+' Foto(s) endgültig löschen?','Löschen',async()=>{const ids=[...UI.sel];UI.sel=[];for(const fid of ids){const f=S.photos.get(fid);await del('photos',fid);if(f&&f.asset&&assets)try{await assets.delete(f.asset)}catch(x){}}toast('Gelöscht')});
   else if(a==='newP')editProduct(null);

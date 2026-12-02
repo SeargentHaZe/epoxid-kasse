@@ -1,5 +1,5 @@
 // Offline-Cache: App-Dateien und Bibliotheken. Keine Nutzerdaten (die liegen in IndexedDB).
-const C='epoxid-v2';
+const C='epoxid-v3';
 const CORE=['./','./index.html','./manifest.webmanifest','./icon-192.png','./icon-512.png'];
 const LIBS=['https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js','https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js','https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js','https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(C).then(async c=>{await c.addAll(CORE);await Promise.all(LIBS.map(u=>c.add(u).catch(()=>{})))}));self.skipWaiting()});
