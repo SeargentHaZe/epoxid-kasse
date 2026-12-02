@@ -63,7 +63,7 @@ label{display:block;font-size:14px;font-weight:600;margin:10px 0 4px}
 .li{display:flex;gap:10px;align-items:center;padding:8px 12px;border-top:1px solid var(--line)}
 .li:first-child{border-top:0}
 .li img,.li .noimg{width:52px;height:52px;border-radius:8px;object-fit:cover;background:var(--resin2);flex:none}
-.li .t{flex:1;line-height:1.3}
+.li .t{flex:1;line-height:1.3;overflow-wrap:break-word}.li>button{flex:none}.li button.t{border:0;background:none;color:inherit;padding:4px 0;flex-direction:column;align-items:flex-start;justify-content:center;text-align:left;font-weight:400;gap:0}.sm{min-height:40px;padding:0 10px;font-size:14px}
 .empty{padding:28px 16px;text-align:center;color:var(--mut);background:var(--card);border:1px dashed var(--line);border-radius:14px}
 nav.tabs{position:fixed;left:0;right:0;bottom:0;background:var(--card);border-top:1px solid var(--line);display:grid;grid-template-columns:repeat(5,1fr);z-index:5}
 nav.tabs button{border:0;border-radius:0;flex-direction:column;gap:2px;min-height:64px;font-size:13px;padding:0 2px;background:none;color:var(--mut)}
@@ -111,7 +111,7 @@ dialog::backdrop{background:rgb(0 0 0/.5)}
   <button data-tab="produkte"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12l9-9h8v8l-9 9z"/><circle cx="15.5" cy="8.5" r="1.5"/></svg><span>Produkte</span></button>
   <button data-tab="markt"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l2-5h14l2 5M4 9h16v11H4zM9 20v-6h6v6"/></svg><span>Markt</span></button>
   <button data-tab="verkauf"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="7" width="18" height="12" rx="2"/><path d="M3 11h18M7 15h3"/></svg><span>Verkauf</span></button>
-  <button data-tab="mehr"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12M7 10l5 5 5-5M4 20h16"/></svg><span>Export</span></button>
+  <button data-tab="mehr"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3v12M7 10l5 5 5-5M4 20h16"/></svg><span>Mehr</span></button>
 </nav>
 <input type="file" id="fCam" accept="image/*" capture="environment" class="hidden">
 <input type="file" id="fScan" accept="image/*" capture="environment" class="hidden">
@@ -182,6 +182,7 @@ async function startLocal(){
 }
 
 /* ---------- helpers ---------- */
+const catOpts=sel=>S.cats.map(c=>`<option value="${esc(c.p)}" ${c.p===sel?'selected':''}>${esc(c.p)} · ${esc(c.n)}</option>`).join('')+'<option value="__new">+ Neue Kategorie …</option>';
 const catOf=p=>S.cats.find(c=>c.p===p)||{p,n:p};
 const photosOf=pid=>[...S.photos.values()].filter(f=>f.product===pid).sort((a,b)=>(a.at||0)-(b.at||0));
 const imgSrc=f=>!f?'':f.asset?'/_blob/'+encodeURIComponent(f.asset):(typeof f.src==='string'&&f.src.startsWith('data:image/')?f.src:'');
@@ -248,7 +249,7 @@ function vProdukte(){
   return `<div class="row"><h2 class="grow">Produkte</h2><button class="pri" data-act="newP">+ Neues Produkt</button></div>
   <p class="mut small">${all.length} Produkte · ${pcs} Stück verfügbar · Warenwert ${eur(val)}</p>
   <input type="search" id="q" placeholder="Suche: Nummer, Name, Farbe …" value="${esc(UI.q)}" style="margin-bottom:8px">
-  <div class="chips"><button data-act="cat" data-v="" class="${!UI.cat?'on':''}">Alle</button>${S.cats.map(c=>`<button data-act="cat" data-v="${esc(c.p)}" class="${UI.cat===c.p?'on':''}">${esc(c.p)} ${esc(c.n)}</button>`).join('')}</div>
+  <div class="chips"><button data-act="cat" data-v="" class="${!UI.cat?'on':''}">Alle</button>${S.cats.map(c=>`<button data-act="cat" data-v="${esc(c.p)}" class="${UI.cat===c.p?'on':''}">${esc(c.p)} ${esc(c.n)}</button>`).join('')}<button data-act="catNew">+ Kategorie</button></div>
   <div class="chips">${[['aktiv','Verfügbar & reserviert'],['reserviert','Reserviert'],['verkauft','Verkauft'],['alle','Alle']].map(([k,l])=>`<button data-act="stf" data-v="${k}" class="${UI.status===k?'on':''}">${l}</button>`).join('')}</div>
   ${list.length?`<div class="grid">${list.map(card).join('')}</div>`:`<div class="empty">${all.length?'Nichts gefunden.':'Noch keine Produkte. Am schnellsten geht es über „Fotos“: Bilder auswählen, „Neues Produkt“ tippen.'}</div>`}`;
 }
@@ -273,7 +274,10 @@ function vVerkauf(){
 }
 function vMehr(){
   const days={};for(const s of S.sales.values())days[s.day]=(days[s.day]||0)+num(s.total);
-  return `<h2>Export & Einstellungen</h2>
+  return `<h2>Kategorien, Export & Einstellungen</h2>
+  <div class="box"><div class="row"><b class="grow">Kategorien</b><button class="pri" data-act="catNew">+ Neue Kategorie</button></div>
+  <p class="mut small">Legt so viele Kategorien an, wie ihr braucht. Das Kürzel steht vor der Chargennummer (z. B. LZ-001) und bleibt fest, sobald Produkte darin sind, damit Etiketten gültig bleiben. Der Name lässt sich jederzeit ändern.</p>
+  <div class="list">${S.cats.map(c=>{const n=[...S.products.values()].filter(p=>p.cat===c.p).length;return `<div class="li"><span class="code" style="width:3em">${esc(c.p)}</span><button class="t" data-act="catEdit" data-v="${esc(c.p)}"><span style="font-weight:600">${esc(c.n)}</span><span class="mut small">${n===1?'1 Produkt':n+' Produkte'} · antippen zum Ändern</span></button>${n?'':`<button class="danger sm" data-act="catDel" data-v="${esc(c.p)}">Löschen</button>`}</div>`}).join('')}</div></div>
   <div class="box"><b>Buchhaltung als Excel</b>
   <p class="mut small">Eine Datei mit Kassenbuch, Kassenberichten pro Markttag, Einnahmen, Ausgaben, EÜR-Übersicht und Warenbestand. Fürs Finanzamt: Kassenaufzeichnungen und Belege müssen 8 bis 10 Jahre aufbewahrt werden. Ladet die Excel-Datei und die Fotos (mit Belegen) nach jedem Markt herunter und speichert sie an einem sicheren Ort.</p>
   <div class="row"><button class="pri" data-act="exX">Alles als Excel</button><button data-act="xNew">Ausgabe erfassen</button></div></div>
@@ -290,13 +294,33 @@ function vMehr(){
   <div class="row"><button data-act="exP">Produkte (CSV)</button><button data-act="exS">Verkäufe (CSV)</button><button data-act="exZ">Fotos als ZIP</button></div>
   <p class="mut small">Im ZIP heißen die Fotos wie die Produkte, z. B. SA-001_1.jpg. Belegfotos liegen im Ordner „belege“ mit der Beleg-Nummer aus der Excel-Datei.</p><div id="exOut"></div></div>
   <div class="box"><b>Umsatz pro Tag</b>${Object.keys(days).length?`<div class="list" style="margin-top:8px">${Object.keys(days).sort().reverse().map(d=>`<div class="li"><span class="t">${esc(new Date(d+'T12:00').toLocaleDateString('de-DE',{weekday:'short',day:'2-digit',month:'2-digit',year:'numeric'}))}</span><span class="price">${eur(days[d])}</span></div>`).join('')}</div>`:'<p class="mut small">Noch keine Verkäufe.</p>'}</div>
-  <div class="box"><b>Kategorien und Kürzel</b><p class="mut small">Das Kürzel steht vor der Nummer, z. B. SA-001.</p>
-  <div class="list">${S.cats.map(c=>{const n=[...S.products.values()].filter(p=>p.cat===c.p).length;return `<div class="li"><span class="code" style="width:3em">${esc(c.p)}</span><span class="t">${esc(c.n)} <span class="mut small">· ${n} Produkte</span></span>${n?'':`<button data-act="catDel" data-v="${esc(c.p)}">Entfernen</button>`}</div>`}).join('')}</div>
-  <div class="two" style="margin-top:8px"><div><label for="cn">Neue Kategorie</label><input id="cn" placeholder="z. B. Lesezeichen"></div><div><label for="cp">Kürzel</label><input id="cp" maxlength="3" placeholder="LZ" style="text-transform:uppercase"></div></div>
-  <button style="margin-top:8px" data-act="catAdd">Kategorie hinzufügen</button></div>
   <p class="mut small">${mode==='db'?'Die Daten liegen sicher in deinem Claude-Konto und sind auf jedem Gerät gleich, auf dem du diese Seite öffnest.':'Die Daten liegen nur in diesem Browser. Mach regelmäßig ein Backup.'}</p>`;
 }
 
+/* ---------- Kategorien ---------- */
+const cleanP=v=>String(v||'').toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,3);
+function suggestP(name){const w=String(name).toUpperCase().replace(/Ä/g,'AE').replace(/Ö/g,'OE').replace(/Ü/g,'UE').replace(/ß/g,'SS').replace(/[^A-Z0-9 ]/g,'').trim().split(/\s+/).filter(Boolean);
+  const base=w.length>1?w[0][0]+w[1][0]:(w[0]||'NK').slice(0,2);const cands=[base,...(w[0]||'').slice(1).split('').map(ch=>base[0]+ch)];
+  for(const c of cands)if(c.length>=2&&!S.cats.some(x=>x.p===c))return c;for(let i=1;i<100;i++){const c=base[0]+i;if(!S.cats.some(x=>x.p===c))return c.slice(0,3)}return ''}
+async function addCat(n,p){n=String(n||'').trim();p=cleanP(p);
+  if(!n)return 'Bitte einen Namen eingeben';if(p.length<2)return 'Das Kürzel braucht 2 bis 3 Buchstaben oder Ziffern';
+  if(S.cats.some(c=>c.p===p))return 'Das Kürzel '+p+' gibt es schon';if(S.cats.some(c=>c.n.toLowerCase()===n.toLowerCase()))return 'Diese Kategorie gibt es schon';
+  await saveSettings({cats:[...S.cats,{p,n}]});return ''}
+function catDlg(p0){
+  const ed=p0?catOf(p0):null,used=ed&&[...S.products.values()].some(p=>p.cat===p0);
+  openDlg(ed?'Kategorie ändern':'Neue Kategorie',`<label for="kn">Name</label><input id="kn" value="${esc(ed?ed.n:'')}" placeholder="z. B. Lesezeichen, Ohrringe, Tabletts">
+  <label for="kp">Kürzel für die Nummer</label><input id="kp" maxlength="3" value="${esc(ed?ed.p:'')}" ${used?'readonly':''} style="text-transform:uppercase" placeholder="z. B. LZ">
+  <p class="mut small">${used?'Das Kürzel bleibt, weil schon Produkte damit nummeriert sind.':'Vorschau: <b id="kv" class="code"></b>'}</p>
+  <button class="pri" style="width:100%;margin-top:10px" id="kok">${ed?'Speichern':'Kategorie anlegen'}</button>`);
+  let touched=!!ed;const prev=()=>{const v=$('#kv');if(v)v.textContent=(cleanP($('#kp').value)||'??')+'-001'};prev();
+  $('#kn').oninput=()=>{if(!touched){$('#kp').value=suggestP($('#kn').value);prev()}};
+  $('#kp').oninput=()=>{touched=true;prev()};
+  $('#kok').onclick=async()=>{const n=$('#kn').value.trim(),p=cleanP($('#kp').value);
+    if(!ed){const err=await addCat(n,p);if(err){toast(err);return}closeDlg();toast('Kategorie '+p+' angelegt');return}
+    if(!n){toast('Bitte einen Namen eingeben');return}
+    if(p!==ed.p&&(p.length<2||S.cats.some(c=>c.p===p))){toast(p.length<2?'Das Kürzel braucht 2 bis 3 Zeichen':'Das Kürzel '+p+' gibt es schon');return}
+    closeDlg();await saveSettings({cats:S.cats.map(c=>c.p===ed.p?{p,n}:c)});if(UI.cat===ed.p)UI.cat=p;toast('Gespeichert')};
+}
 /* ---------- dialogs ---------- */
 const dlg=$('#dlg');
 function openDlg(title,body,onClose){dlg.innerHTML=`<div class="dh"><h3>${esc(title)}</h3><button data-act="close">Schließen</button></div><div class="db">${body}</div>`;dlg._close=onClose;if(!dlg.open)dlg.showModal()}
@@ -311,8 +335,9 @@ function editProduct(id,preset=[]){
   const before=new Set(isNew?[]:photosOf(p.id).map(f=>f.id));
   const codeFor=cat=>(!isNew&&cat===p.cat)?p.code:nextCode(cat).code;
   openDlg(isNew?'Neues Produkt':p.code,`
-  <div class="two"><div><label for="ec">Kategorie</label><select id="ec">${S.cats.map(c=>`<option value="${esc(c.p)}" ${c.p===p.cat?'selected':''}>${esc(c.p)} · ${esc(c.n)}</option>`).join('')}</select></div>
+  <div class="two"><div><label for="ec">Kategorie</label><select id="ec">${catOpts(p.cat)}</select></div>
   <div><label>Nummer</label><div class="big2 code" id="ecode">${esc(codeFor(p.cat))}</div></div></div>
+  <div id="enew" class="box hidden" style="margin:8px 0"><b>Neue Kategorie</b><div class="two"><div><label for="enn">Name</label><input id="enn" placeholder="z. B. Ohrringe"></div><div><label for="enp">Kürzel</label><input id="enp" maxlength="3" style="text-transform:uppercase" placeholder="OR"></div></div><div class="row" style="margin-top:8px"><button class="pri grow" id="enok">Anlegen</button><button id="enx">Abbrechen</button></div></div>
   <label for="en">Bezeichnung</label><input id="en" value="${esc(p.name)}" placeholder="z. B. Herz mit Goldflocken">
   <div class="two"><div><label for="ep">Preis (€)</label><input id="ep" inputmode="decimal" value="${esc(de2(p.price))}" placeholder="12,00"></div>
   <div><label for="eq">Stück</label><input id="eq" type="number" min="0" inputmode="numeric" value="${esc(p.qty)}"></div></div>
@@ -328,7 +353,12 @@ function editProduct(id,preset=[]){
     return `<div class="ph" style="border-color:${isC?'var(--acc)':'transparent'}"><img alt="" src="${esc(imgSrc(f))}"><button class="chk" style="border:0;min-height:24px;cursor:pointer" data-rm="${esc(fid)}" aria-label="Foto entfernen">✕</button><button class="tag" style="border:0;min-height:22px;cursor:pointer" data-cv="${esc(fid)}" aria-label="Als Titelbild">${isC?'★ Titel':'☆'}</button></div>`}).join(''):'<p class="mut small" style="grid-column:1/-1">Noch kein Foto.</p>'};
   drawPh();
   $('#ephotos').onclick=e=>{const rm=e.target.closest('[data-rm]'),cv=e.target.closest('[data-cv]');if(rm){draft=draft.filter(x=>x!==rm.dataset.rm);if(p.cover===rm.dataset.rm)p.cover='';drawPh()}if(cv){p.cover=cv.dataset.cv;drawPh()}};
-  $('#ec').onchange=e=>{$('#ecode').textContent=codeFor(e.target.value)};
+  let lastSel=p.cat,ptouch=false;
+  $('#ec').onchange=e=>{if(e.target.value==='__new'){e.target.value=lastSel;$('#enew').classList.remove('hidden');ptouch=false;$('#enn').value='';$('#enp').value='';$('#enn').focus();return}lastSel=e.target.value;$('#ecode').textContent=codeFor(e.target.value)};
+  $('#enn').oninput=()=>{if(!ptouch)$('#enp').value=suggestP($('#enn').value)};$('#enp').oninput=()=>{ptouch=true};
+  $('#enx').onclick=()=>$('#enew').classList.add('hidden');
+  $('#enok').onclick=async()=>{const np=cleanP($('#enp').value),err=await addCat($('#enn').value,np);if(err){toast(err);return}
+    $('#ec').innerHTML=catOpts(np);lastSel=np;$('#ecode').textContent=codeFor(np);$('#enew').classList.add('hidden');toast('Kategorie '+np+' angelegt')};
   const addFrom=inp=>{camTarget=ids=>{draft.push(...ids);if(dlg.open)drawPh()};$(inp).click()};
   $('#eAddCam').onclick=()=>addFrom('#fCam');$('#eAddGal').onclick=()=>addFrom('#fGal');
   $('#eSave').onclick=async()=>{
@@ -767,11 +797,10 @@ document.addEventListener('click',async e=>{
   else if(a==='xundo')stornoExp(id);
   else if(MARKT[a])MARKT[a](t,id,v);
   else if(a==='exP')exP();else if(a==='exS')exS();else if(a==='exJ')exJ();else if(a==='exZ')exZ();
-  else if(a==='catAdd'){const n=$('#cn').value.trim(),p=$('#cp').value.trim().toUpperCase().replace(/[^A-Z0-9]/g,'');
-    if(!n||p.length<2){toast('Name und Kürzel (2–3 Buchstaben) eingeben');return}
-    if(S.cats.some(c=>c.p===p)){toast('Kürzel '+p+' gibt es schon');return}
-    await saveSettings({cats:[...S.cats,{p,n}]});toast('Kategorie '+p+' angelegt')}
-  else if(a==='catDel')await saveSettings({cats:S.cats.filter(c=>c.p!==v)});
+  else if(a==='catNew')catDlg();
+  else if(a==='catEdit')catDlg(v);
+  else if(a==='catDel'){const c=catOf(v);if([...S.products.values()].some(p=>p.cat===v)){toast('Erst die Produkte einer anderen Kategorie zuweisen');return}
+    ask(`Kategorie „${c.n}“ (${c.p}) löschen?`,'Löschen',async()=>{await saveSettings({cats:S.cats.filter(x=>x.p!==v)});if(UI.cat===v)UI.cat='';toast('Kategorie gelöscht')})}
 });
 document.addEventListener('input',e=>{
   if(['q','sq','msq'].includes(e.target.id)){const k=e.target.id;UI[k]=e.target.value;const pos=e.target.selectionStart;render();const el=$('#'+e.target.id);el.focus();try{el.setSelectionRange(pos,pos)}catch(x){}}
