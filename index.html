@@ -131,17 +131,24 @@ const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const DEF_CATS=[{p:'SA',n:'Schlüsselanhänger'},{p:'SB',n:'Schachbrett'},{p:'UT',n:'Untersetzer'},{p:'SC',n:'Schmuck'},{p:'DK',n:'Deko'},{p:'SO',n:'Sonstiges'}];
 const S={products:new Map(),photos:new Map(),sales:new Map(),events:new Map(),days:new Map(),expenses:new Map(),cats:DEF_CATS,quick:null};
 const COLLS=['products','photos','sales','events','days','expenses'];
-const UI={tab:'fotos',photoView:'neu',sel:[],q:'',cat:'',status:'aktiv',sq:'',day:dayOf(Date.now()),lastCat:'SA',busy:'',done:{},pay:'bar',wz:null,msq:''};
+const UI={tab:'fotos',photoView:'neu',sel:[],q:'',cat:'',status:'aktiv',sq:'',day:dayOf(Date.now()),lastCat:'SA',busy:'',done:{},lim:150,mig:'',pay:'bar',wz:null,msq:''};
 let db=null,assets=null,downloads=null,mode='start',pending=0,live=false;
 try{UI.tab=localStorage.getItem('ep_tab')||'fotos';UI.lastCat=localStorage.getItem('ep_cat')||'SA'}catch(e){}
 
 /* ---------- storage: shared db, else this device (IndexedDB) ---------- */
 let idbP=null;
-const idb=()=>idbP||(idbP=new Promise((res,rej)=>{const r=indexedDB.open('epoxid',1);r.onupgradeneeded=()=>r.result.createObjectStore('kv');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)}));
-const idbDo=async(m,...a)=>{const d=await idb();return new Promise((res,rej)=>{const t=d.transaction('kv',m==='getAll'?'readonly':'readwrite').objectStore('kv')[m](...a);t.onsuccess=()=>res(t.result);t.onerror=()=>rej(t.error)})};
+// kv: alle Datensätze; img: Foto in voller Größe (Blob); thumb: kleines Vorschaubild (Blob)
+const idb=()=>idbP||(idbP=new Promise((res,rej)=>{const r=indexedDB.open('epoxid',2);r.onupgradeneeded=()=>{const d=r.result;for(const n of ['kv','img','thumb'])if(!d.objectStoreNames.contains(n))d.createObjectStore(n)};r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error);r.onblocked=()=>toast('Bitte die App in anderen Tabs schließen und neu laden.')}));
+const idbS=async(st,m,...a)=>{const d=await idb();return new Promise((res,rej)=>{const t=d.transaction(st,m==='get'||m==='getAll'?'readonly':'readwrite').objectStore(st)[m](...a);t.onsuccess=()=>res(t.result);t.onerror=()=>rej(t.error)})};
+const idbDo=(m,...a)=>idbS('kv',m,...a);
+const thumbURL=new Map();
+const dropThumb=id=>{const u=thumbURL.get(id);if(u){URL.revokeObjectURL(u);thumbURL.delete(id)}};
+async function dropPhotoFiles(f){if(!f)return;dropThumb(f.id);if(f.local){try{await idbS('img','delete',f.id);await idbS('thumb','delete',f.id)}catch(e){}}
+  if(assets){for(const a of [f.asset,f.thumbAsset])if(a)try{await assets.delete(a)}catch(e){}}}
 async function put(coll,id,data){
   const body={...data};delete body.id;
   if(coll==='settings'){if(body.cats)S.cats=body.cats;if(body.quick)S.quick=body.quick}else S[coll].set(id,{...body,id});
+  if(coll==='photos')pIdx=null;
   render();pending++;status();
   try{
     if(db)await db.doc(coll+'/'+id).set(body);
@@ -150,13 +157,14 @@ async function put(coll,id,data){
   pending--;status();
 }
 async function del(coll,id){
-  S[coll].delete(id);render();pending++;status();
+  S[coll].delete(id);if(coll==='photos')pIdx=null;render();pending++;status();
   try{if(db)await db.doc(coll+'/'+id).delete();else await idbDo('delete',coll+'/'+id)}catch(e){toast('Löschen fehlgeschlagen.')}
   pending--;status();
 }
 function status(){
   const el=$('#status');
   if(mode==='start')el.textContent='Lädt …';
+  else if(UI.mig)el.textContent=UI.mig;
   else if(pending)el.textContent='Speichert …';
   else if(mode==='local')el.textContent='Nur auf diesem Handy gespeichert';
   else el.textContent=live?'Gespeichert':'Offline – wird nachgeholt';
@@ -166,7 +174,7 @@ function startDb(){
   const timer=setTimeout(()=>{live=false;status();if(!got)toast('Keine Verbindung. Änderungen werden gespeichert, sobald wieder Netz da ist.')},10000);
   for(const c of COLLS){
     db.collection(c).onSnapshot(snap=>{
-      const m=new Map();snap.docs.forEach(d=>m.set(d.id,{...d.data(),id:d.id}));S[c]=m;got++;
+      const m=new Map();snap.docs.forEach(d=>m.set(d.id,{...d.data(),id:d.id}));S[c]=m;if(c==='photos')pIdx=null;got++;
       if(!snap.metadata.fromCache){live=true;clearTimeout(timer)}
       status();render();if(c==='products')checkHash();
     },e=>{live=false;status();toast('Verbindung zum Speicher verloren. Bitte Seite neu öffnen.')});
@@ -178,15 +186,51 @@ async function startLocal(){
   mode='local';
   try{const d=await idb();await new Promise((res,rej)=>{const t=d.transaction('kv').objectStore('kv').openCursor();t.onsuccess=()=>{const c=t.result;if(!c)return res();const [coll,id]=String(c.key).split('/');if(coll==='settings'){S.cats=c.value.cats||DEF_CATS;S.quick=c.value.quick||null}else if(S[coll])S[coll].set(id,{...c.value,id});c.continue()};t.onerror=()=>rej(t.error)})}
   catch(e){toast('Dieser Browser kann hier nichts speichern.')}
-  status();render();checkHash();
+  pIdx=null;status();render();checkHash();migrate();
 }
 
 /* ---------- helpers ---------- */
 const catOpts=sel=>S.cats.map(c=>`<option value="${esc(c.p)}" ${c.p===sel?'selected':''}>${esc(c.p)} · ${esc(c.n)}</option>`).join('')+'<option value="__new">+ Neue Kategorie …</option>';
 const catOf=p=>S.cats.find(c=>c.p===p)||{p,n:p};
-const photosOf=pid=>[...S.photos.values()].filter(f=>f.product===pid).sort((a,b)=>(a.at||0)-(b.at||0));
+let pIdx=null;
+function idxPh(){if(pIdx)return pIdx;pIdx=new Map();for(const f of S.photos.values()){if(!f.product)continue;let a=pIdx.get(f.product);if(!a)pIdx.set(f.product,a=[]);a.push(f)}for(const a of pIdx.values())a.sort((x,y)=>(x.at||0)-(y.at||0));return pIdx}
+const photosOf=pid=>(idxPh().get(pid)||[]).slice();
 const imgSrc=f=>!f?'':f.asset?'/_blob/'+encodeURIComponent(f.asset):(typeof f.src==='string'&&f.src.startsWith('data:image/')?f.src:'');
-function cover(p){const ps=photosOf(p.id);const c=ps.find(f=>f.id===p.cover)||ps[0];return imgSrc(c)}
+function cover(p){const ps=idxPh().get(p.id)||[];return ps.find(f=>f.id===p.cover)||ps[0]||null}
+function imgTag(f,alt=''){
+  if(!f)return '';
+  if(f.local){const u=thumbURL.get(f.id);return `<img alt="${esc(alt)}" decoding="async" data-t="${esc(f.id)}"${u?` src="${esc(u)}"`:''}>`}
+  const src=f.thumbAsset?'/_blob/'+encodeURIComponent(f.thumbAsset):imgSrc(f);
+  return `<img alt="${esc(alt)}" loading="lazy" decoding="async" src="${esc(src)}">`;
+}
+const dataToBlob=u=>{const i=u.indexOf(','),bin=atob(u.slice(i+1)),a=new Uint8Array(bin.length);for(let k=0;k<bin.length;k++)a[k]=bin.charCodeAt(k);return new Blob([a],{type:(u.slice(0,i).match(/data:([^;]+)/)||[])[1]||'image/jpeg'})};
+async function fullBlob(f){if(!f)return null;if(f.local)return await idbS('img','get',f.id);if(f.src)return dataToBlob(f.src);const r=await fetch(imgSrc(f));return r.ok?await r.blob():null}
+/* Vorschaubilder erst laden, wenn sie in die Nähe des sichtbaren Bereichs kommen */
+async function loadThumb(img){const id=img.dataset.t;let u=thumbURL.get(id);
+  if(!u){let b=null;try{b=await idbS('thumb','get',id)||await idbS('img','get',id)}catch(e){}if(!b)return;u=thumbURL.get(id)||URL.createObjectURL(b);thumbURL.set(id,u)}
+  if(img.dataset.t===id)img.src=u}
+const lazyIO='IntersectionObserver' in window?new IntersectionObserver(es=>{for(const e of es)if(e.isIntersecting){lazyIO.unobserve(e.target);if(e.target.id==='more'){UI.lim+=150;render()}else loadThumb(e.target)}},{rootMargin:'600px'}):null;
+const lazyMO=new MutationObserver(()=>{for(const i of document.querySelectorAll('img[data-t]:not([src]):not([data-w])')){i.dataset.w=1;lazyIO?lazyIO.observe(i):loadThumb(i)}const m=document.getElementById('more');if(m&&lazyIO&&!m.dataset.w){m.dataset.w=1;lazyIO.observe(m)}});
+lazyMO.observe(document.body,{childList:true,subtree:true});
+/* Alte Fotos (als Text gespeichert) einmalig in Blobs + Vorschaubild umwandeln. Der alte Datensatz wird erst ersetzt, wenn beides sicher gespeichert ist. */
+async function migrate(){
+  if(mode!=='local')return;
+  const old=[...S.photos.values()].filter(f=>!f.local&&typeof f.src==='string'&&f.src.startsWith('data:image/'));
+  if(!old.length)return;
+  let n=0,fail=0;
+  for(const f of old){n++;if(n%5===1){UI.mig=`Fotos werden optimiert: ${n} von ${old.length}`;status()}
+    try{const full=dataToBlob(f.src),th=await shrink(full,320,.7);
+      await idbS('img','put',full,f.id);await idbS('thumb','put',th,f.id);
+      const cur=S.photos.get(f.id);if(!cur)continue;
+      const nf={...cur,local:true};delete nf.src;delete nf.id;
+      await idbDo('put',nf,'photos/'+f.id);S.photos.set(f.id,{...nf,id:f.id});
+      dropThumb(f.id);thumbURL.set(f.id,URL.createObjectURL(th));
+    }catch(e){fail++}
+    if(n%25===0)await new Promise(r=>setTimeout(r,0));
+  }
+  pIdx=null;UI.mig='';status();render();
+  if(fail)toast(fail+' Fotos konnten nicht optimiert werden, sie bleiben unverändert erhalten.');
+}
 function nextCode(cat){let m=0;for(const p of S.products.values())if(p.cat===cat)m=Math.max(m,p.num||0);return{num:m+1,code:cat+'-'+String(m+1).padStart(3,'0')}}
 function toast(t){const el=$('#toast');el.textContent=t;el.classList.remove('hidden');clearTimeout(toast.t);toast.t=setTimeout(()=>el.classList.add('hidden'),3200)}
 const sorted=()=>[...S.products.values()].sort((a,b)=>a.cat===b.cat?(a.num||0)-(b.num||0):String(a.cat).localeCompare(b.cat));
@@ -206,8 +250,9 @@ async function addPhotos(files,product=null,kind=''){
     UI.busy=`Foto ${i+1} von ${files.length} wird gespeichert …`;render();
     try{
       const id=uid();let doc=null;
-      if(assets){try{const a=await assets.upload(await shrink(files[i],1600,.82));doc={asset:a.id}}catch(e){}}
-      if(!doc)doc={src:await toDataUrl(await shrink(files[i],mode==='db'?700:1280,.78))};
+      if(assets){try{const full=await shrink(files[i],1600,.82),a=await assets.upload(full);doc={asset:a.id};try{const t=await assets.upload(await shrink(full,320,.7));doc.thumbAsset=t.id}catch(e){}}catch(e){}}
+      if(!doc&&mode==='local'){const full=await shrink(files[i],1280,.8),th=await shrink(full,320,.7);await idbS('img','put',full,id);await idbS('thumb','put',th,id);thumbURL.set(id,URL.createObjectURL(th));doc={local:true}}
+      if(!doc)doc={src:await toDataUrl(await shrink(files[i],700,.78))};
       await put('photos',id,{...doc,product,kind,at:Date.now()+i,name:files[i].name||''});ids.push(id);
     }catch(e){toast('Ein Foto konnte nicht gelesen werden.')}
   }
@@ -217,14 +262,24 @@ let camTarget=null,camKind='';
 $('#fCam').onchange=$('#fGal').onchange=async e=>{const fs=e.target.files;if(!fs||!fs.length)return;const t=camTarget,k=camKind;camTarget=null;camKind='';const ids=await addPhotos(fs,null,k);e.target.value='';if(t)t(ids);else toast(ids.length+' Foto(s) unter „Unsortiert“ abgelegt')};
 
 /* ---------- views ---------- */
-function render(){
+let rq=0;
+function render(){if(!rq)rq=requestAnimationFrame(()=>{rq=0;renderNow()})}
+function renderNow(){if(rq){cancelAnimationFrame(rq);rq=0}
   document.querySelectorAll('#tabs button').forEach(b=>b.classList.toggle('on',b.dataset.tab===UI.tab));
   const v=$('#view');
   v.innerHTML=UI.tab==='fotos'?vFotos():UI.tab==='produkte'?vProdukte():UI.tab==='verkauf'?vVerkauf():UI.tab==='markt'?vMarkt():vMehr();
+  renderBar();
+}
+function renderBar(){
   const bar=$('#selbar');
   if(UI.tab==='fotos'&&UI.sel.length){bar.classList.remove('hidden');bar.innerHTML=`<button class="pri" data-act="selNew">${UI.sel.length>1?'Ein Stück ('+UI.sel.length+' Fotos)':'Neues Produkt'}</button>${UI.sel.length>1?`<button class="pri" data-act="selEach">Jedes Foto einzeln (${UI.sel.length})</button>`:''}<button data-act="selAssign">Zu Produkt …</button><button class="danger" data-act="selDel">Löschen</button><button data-act="selClear">Abbrechen</button>`}
   else bar.classList.add('hidden');
   document.body.style.paddingBottom=UI.sel.length&&UI.tab==='fotos'?'150px':'84px';
+}
+function updateSel(){
+  for(const el of document.querySelectorAll('.ph[data-act="pick"]')){const i=UI.sel.indexOf(el.dataset.id);el.classList.toggle('sel',i>=0);let c=el.querySelector('.chk');
+    if(i>=0){if(!c){c=document.createElement('span');c.className='chk';el.appendChild(c)}c.textContent=i+1}else if(c)c.remove()}
+  renderBar();
 }
 function vFotos(){
   const all=[...S.photos.values()].filter(f=>f.kind!=='beleg').sort((a,b)=>(b.at||0)-(a.at||0));
@@ -235,8 +290,8 @@ function vFotos(){
   ${UI.busy?`<p class="box">${esc(UI.busy)}</p>`:''}
   <div class="seg" style="margin-bottom:10px"><button data-act="pv" data-v="neu" class="${UI.photoView==='neu'?'on':''}">Unsortiert (${neu.length})</button><button data-act="pv" data-v="alle" class="${UI.photoView==='alle'?'on':''}">Alle (${all.length})</button></div>
   <p class="mut small">Fotos antippen, dann wählen: <b>„Ein Stück“</b>, wenn alle Fotos dasselbe Stück zeigen (eine Nummer). <b>„Jedes Foto einzeln“</b>, wenn es verschiedene Stücke sind (jedes bekommt eine eigene Nummer, z. B. SA-001, SA-002, SA-003). Das geht auch nachträglich unter „Alle“.</p>
-  ${list.length?`<div class="pgrid">${list.map(f=>{const i=UI.sel.indexOf(f.id);const p=S.products.get(f.product);
-    return `<button class="ph ${i>=0?'sel':''}" data-act="pick" data-id="${esc(f.id)}" aria-label="Foto auswählen"><img loading="lazy" alt="" src="${esc(imgSrc(f))}">${i>=0?`<span class="chk">${i+1}</span>`:''}${p?`<span class="tag">${esc(p.code)}</span>`:''}</button>`}).join('')}</div>`
+  ${list.length?`<div class="pgrid">${list.slice(0,UI.lim).map(f=>{const i=UI.sel.indexOf(f.id);const p=S.products.get(f.product);
+    return `<button class="ph ${i>=0?'sel':''}" data-act="pick" data-id="${esc(f.id)}" aria-label="Foto auswählen">${imgTag(f)}${i>=0?`<span class="chk">${i+1}</span>`:''}${p?`<span class="tag">${esc(p.code)}</span>`:''}</button>`}).join('')}</div>${list.length>UI.lim?`<button id="more" data-act="more" style="width:100%;margin-top:10px">Weitere ${Math.min(150,list.length-UI.lim)} von ${list.length-UI.lim} anzeigen</button>`:''}`
   :`<div class="empty">${UI.photoView==='neu'&&all.length?'Alle Fotos sind einem Produkt zugeordnet.':'Noch keine Fotos. Lade die Bilder aus der Galerie hoch, du kannst viele auf einmal auswählen.'}</div>`}`;
 }
 function vProdukte(){
@@ -251,10 +306,10 @@ function vProdukte(){
   <input type="search" id="q" placeholder="Suche: Nummer, Name, Farbe …" value="${esc(UI.q)}" style="margin-bottom:8px">
   <div class="chips"><button data-act="cat" data-v="" class="${!UI.cat?'on':''}">Alle</button>${S.cats.map(c=>`<button data-act="cat" data-v="${esc(c.p)}" class="${UI.cat===c.p?'on':''}">${esc(c.p)} ${esc(c.n)}</button>`).join('')}<button data-act="catNew">+ Kategorie</button></div>
   <div class="chips">${[['aktiv','Verfügbar & reserviert'],['reserviert','Reserviert'],['verkauft','Verkauft'],['alle','Alle']].map(([k,l])=>`<button data-act="stf" data-v="${k}" class="${UI.status===k?'on':''}">${l}</button>`).join('')}</div>
-  ${list.length?`<div class="grid">${list.map(card).join('')}</div>`:`<div class="empty">${all.length?'Nichts gefunden.':'Noch keine Produkte. Am schnellsten geht es über „Fotos“: Bilder auswählen, „Neues Produkt“ tippen.'}</div>`}`;
+  ${list.length?`<div class="grid">${list.slice(0,UI.lim).map(card).join('')}</div>${list.length>UI.lim?`<button id="more" data-act="more" style="width:100%;margin-top:10px">Weitere ${Math.min(150,list.length-UI.lim)} von ${list.length-UI.lim} anzeigen</button>`:''}`:`<div class="empty">${all.length?'Nichts gefunden.':'Noch keine Produkte. Am schnellsten geht es über „Fotos“: Bilder auswählen, „Neues Produkt“ tippen.'}</div>`}`;
 }
 function card(p){const im=cover(p);
-  return `<div class="card"><div class="img">${im?`<img loading="lazy" alt="" src="${esc(im)}">`:'kein Foto'}</div>
+  return `<div class="card"><div class="img">${im?imgTag(im):'kein Foto'}</div>
   <div class="b"><div class="row" style="justify-content:space-between"><span class="code">${esc(p.code)}</span><span class="st ${p.status==='verkauft'?'verkauft':''}">${esc(p.status||'verfügbar')}</span></div>
   <div>${esc(p.name||catOf(p.cat).n)}</div><div class="row" style="justify-content:space-between"><span class="price">${eur(p.price)}</span><span class="mut small">${Number(p.qty)||0} Stk.</span></div></div>
   <div class="acts"><button data-act="edit" data-id="${esc(p.id)}">Bearbeiten</button>${p.status!=='verkauft'?`<button class="danger" data-act="sell" data-id="${esc(p.id)}">Verkaufen</button>`:''}</div></div>`}
@@ -268,7 +323,7 @@ function vVerkauf(){
   <div class="big">${eur(sum())}</div><div>${sales.reduce((t,s)=>t+(Number(s.qty)||1),0)} Stück verkauft · Bar ${eur(sum('bar'))} · Karte/PayPal ${eur(sum('karte'))}</div></div>
   <h2 style="margin-top:18px">Verkaufen</h2>
   <div class="row"><input type="search" id="sq" class="grow" placeholder="Nummer (z. B. SA-012) oder Name" value="${esc(UI.sq)}" style="flex:1 1 200px"><button data-act="free">Betrag ohne Produkt</button></div>
-  ${q?`<div class="list" style="margin-top:8px">${hits.length?hits.map(p=>{const im=cover(p);return `<div class="li">${im?`<img alt="" src="${esc(im)}">`:'<span class="noimg"></span>'}<div class="t"><span class="code">${esc(p.code)}</span> ${esc(p.name)}<br><span class="price">${eur(p.price)}</span> <span class="mut small">${Number(p.qty)||0} Stk.</span></div><button class="sell" data-act="sell" data-id="${esc(p.id)}">Verkaufen</button></div>`}).join(''):'<div class="li mut">Kein verfügbares Produkt gefunden.</div>'}</div>`:''}
+  ${q?`<div class="list" style="margin-top:8px">${hits.length?hits.map(p=>{const im=cover(p);return `<div class="li">${im?imgTag(im):'<span class="noimg"></span>'}<div class="t"><span class="code">${esc(p.code)}</span> ${esc(p.name)}<br><span class="price">${eur(p.price)}</span> <span class="mut small">${Number(p.qty)||0} Stk.</span></div><button class="sell" data-act="sell" data-id="${esc(p.id)}">Verkaufen</button></div>`}).join(''):'<div class="li mut">Kein verfügbares Produkt gefunden.</div>'}</div>`:''}
   <h2 style="margin-top:18px">Verkäufe ${isToday?'heute':''}</h2>
   ${sales.length?`<div class="list">${sales.map(saleRow).join('')}</div>`:'<div class="empty">Noch nichts verkauft an diesem Tag.</div>'}`;
 }
@@ -377,7 +432,7 @@ function editProduct(id,preset=[]){
   <label for="eno">Notizen</label><textarea id="eno" placeholder="z. B. Gießdatum, Besonderheiten, Kundenwunsch">${esc(p.notes)}</textarea>
   <div class="row" style="margin-top:14px"><button class="pri grow" id="eSave">Speichern</button>${isNew?'':'<button class="danger" id="eDel">Produkt löschen</button>'}</div>`);
   const drawPh=()=>{$('#ephotos').innerHTML=draft.length?draft.map((fid,i)=>{const f=S.photos.get(fid);const isC=p.cover?p.cover===fid:i===0;
-    return `<div class="ph" style="border-color:${isC?'var(--acc)':'transparent'}"><img alt="" src="${esc(imgSrc(f))}"><button class="chk" style="border:0;min-height:24px;cursor:pointer" data-rm="${esc(fid)}" aria-label="Foto entfernen">✕</button><button class="tag" style="border:0;min-height:22px;cursor:pointer" data-cv="${esc(fid)}" aria-label="Als Titelbild">${isC?'★ Titel':'☆'}</button></div>`}).join(''):'<p class="mut small" style="grid-column:1/-1">Noch kein Foto.</p>'};
+    return `<div class="ph" style="border-color:${isC?'var(--acc)':'transparent'}">${imgTag(f)}<button class="chk" style="border:0;min-height:24px;cursor:pointer" data-rm="${esc(fid)}" aria-label="Foto entfernen">✕</button><button class="tag" style="border:0;min-height:22px;cursor:pointer" data-cv="${esc(fid)}" aria-label="Als Titelbild">${isC?'★ Titel':'☆'}</button></div>`}).join(''):'<p class="mut small" style="grid-column:1/-1">Noch kein Foto.</p>'};
   drawPh();
   $('#ephotos').onclick=e=>{const rm=e.target.closest('[data-rm]'),cv=e.target.closest('[data-cv]');if(rm){draft=draft.filter(x=>x!==rm.dataset.rm);if(p.cover===rm.dataset.rm)p.cover='';drawPh()}if(cv){p.cover=cv.dataset.cv;drawPh()}};
   let lastSel=p.cat,ptouch=false;
@@ -434,7 +489,7 @@ function sellDlg(pid){
   };
 }
 function assignDlg(){
-  const draw=q=>sorted().filter(p=>!q||[p.code,p.name].join(' ').toLowerCase().includes(q)).slice(0,40).map(p=>{const im=cover(p);return `<div class="li">${im?`<img alt="" src="${esc(im)}">`:'<span class="noimg"></span>'}<div class="t"><span class="code">${esc(p.code)}</span> ${esc(p.name)}</div><button class="pri" data-to="${esc(p.id)}">Wählen</button></div>`}).join('')||'<div class="li mut">Keine Produkte.</div>';
+  const draw=q=>sorted().filter(p=>!q||[p.code,p.name].join(' ').toLowerCase().includes(q)).slice(0,40).map(p=>{const im=cover(p);return `<div class="li">${im?imgTag(im):'<span class="noimg"></span>'}<div class="t"><span class="code">${esc(p.code)}</span> ${esc(p.name)}</div><button class="pri" data-to="${esc(p.id)}">Wählen</button></div>`}).join('')||'<div class="li mut">Keine Produkte.</div>';
   openDlg(UI.sel.length+' Foto(s) zuordnen',`<input type="search" id="aq" placeholder="Nummer oder Name"><div class="list" id="al" style="margin-top:8px">${draw('')}</div>`);
   $('#aq').oninput=e=>{$('#al').innerHTML=draw(e.target.value.trim().toLowerCase())};
   $('#al').onclick=async e=>{const b=e.target.closest('[data-to]');if(!b)return;const pid=b.dataset.to,ids=[...UI.sel];closeDlg();UI.sel=[];for(const id of ids){const f=S.photos.get(id);if(f)await put('photos',id,{...f,product:pid})}toast('Zugeordnet zu '+S.products.get(pid).code)};
@@ -478,7 +533,7 @@ function saleRow(s){
   return `<div class="li"><div class="t ${st?'strike':''}"><span class="code">${esc(s.code||'')}</span> ${esc(s.name)}${Math.abs(Number(s.qty))>1?' × '+Math.abs(Number(s.qty)):''}<br><span class="mut small">${tm(s.at)} · ${s.pay==='karte'?'Karte/PayPal':'Bar'}${s.corr?' · Korrektur':''}</span></div><span class="price">${eur(s.total)}</span>${s.storno||st||lk||s.corr?'':`<button data-act="undo" data-id="${esc(s.id)}">Storno</button>`}</div>`}
 function expRow(e){
   const st=stornoOf(e.id),lk=locked(e),f=S.photos.get(e.receipt);
-  return `<div class="li">${f?`<img alt="Beleg" src="${esc(imgSrc(f))}">`:''}<div class="t ${st?'strike':''}">Ausgabe: ${esc(e.cat)} ${e.text?'· '+esc(e.text):''}<br><span class="mut small">${tm(e.at)} · ${e.pay==='bar'?'aus der Kasse':e.pay==='karte'?'Karte':'privat bezahlt'}${e.corr?' · Korrektur':''}</span></div><span class="price danger">−${eur(e.amount)}</span>${e.storno||st||lk||e.corr?'':`<button data-act="xundo" data-id="${esc(e.id)}">Storno</button>`}</div>`}
+  return `<div class="li">${f?imgTag(f,'Beleg'):''}<div class="t ${st?'strike':''}">Ausgabe: ${esc(e.cat)} ${e.text?'· '+esc(e.text):''}<br><span class="mut small">${tm(e.at)} · ${e.pay==='bar'?'aus der Kasse':e.pay==='karte'?'Karte':'privat bezahlt'}${e.corr?' · Korrektur':''}</span></div><span class="price danger">−${eur(e.amount)}</span>${e.storno||st||lk||e.corr?'':`<button data-act="xundo" data-id="${esc(e.id)}">Storno</button>`}</div>`}
 function storno(id){
   const s=S.sales.get(id);if(!s||s.storno||stornoOf(id))return;
   if(locked(s)){toast('Der Tag ist abgeschlossen. Bitte eine Korrekturbuchung machen.');return}
@@ -735,15 +790,16 @@ async function backupOut(){
   try{
     const Z=await loadLib(JSZIP,'JSZip'),z=new Z();
     const data={app:'epoxid-produkte',version:1,exportiert:new Date().toISOString(),settings:{cats:S.cats,quick:S.quick||[]}};
-    for(const c of COLLS)data[c]=[...S[c].values()].map(x=>{const o={...x};if(c==='photos'){delete o.src;delete o.asset}return o});
+    for(const c of COLLS)data[c]=[...S[c].values()].map(x=>{const o={...x};if(c==='photos'){delete o.src;delete o.asset;delete o.thumbAsset;delete o.local}return o});
     z.file('backup.json',JSON.stringify(data));
-    for(const f of S.photos.values()){const src=imgSrc(f);if(!src)continue;const r=await fetch(src);z.file('fotos/'+f.id+'.jpg',await r.blob())}
+    let k=0;for(const f of S.photos.values()){const b=await fullBlob(f);if(b)z.file('fotos/'+f.id+'.jpg',b);if(f.local){const t=await idbS('thumb','get',f.id);if(t)z.file('thumbs/'+f.id+'.jpg',t)}if(++k%50===0)toast(`Backup: ${k} von ${S.photos.size} Fotos …`)}
     const ok=await save(`epoxid-komplett-backup-${stamp()}.zip`,await z.generateAsync({type:'blob'}));
     if(ok){UI.done.b=true;render()}
   }catch(e){toast('Backup konnte nicht erstellt werden.')}
 }
 async function bulkPut(items){
   for(const [coll,id,body] of items){if(coll==='settings'){S.cats=body.cats||S.cats;S.quick=body.quick||S.quick}else S[coll].set(id,{...body,id});await idbDo('put',body,coll+'/'+id)}
+  pIdx=null;
   render();
 }
 $('#fBk').onchange=async e=>{const f=e.target.files&&e.target.files[0];e.target.value='';if(!f)return;
@@ -753,10 +809,12 @@ $('#fBk').onchange=async e=>{const f=e.target.files&&e.target.files[0];e.target.
     if(!j)throw new Error('kein backup');const data=JSON.parse(await j.async('string'));if(data.app!=='epoxid-produkte')throw new Error('fremd');
     const n={p:(data.products||[]).length,f:(data.photos||[]).length,s:(data.sales||[]).length};
     ask(`Backup vom ${new Date(data.exportiert).toLocaleString('de-DE')} einlesen? ${n.p} Produkte, ${n.f} Fotos, ${n.s} Verkäufe. Vorhandene Einträge mit gleicher ID werden überschrieben, alles andere bleibt.`,'Einlesen',async()=>{
-      const items=[];
+      const items=[];let nImp=0;
       if(data.settings)items.push(['settings','main',{cats:Array.isArray(data.settings.cats)?data.settings.cats:S.cats,quick:Array.isArray(data.settings.quick)?data.settings.quick:[]}]);
       for(const c of COLLS)for(const x of (data[c]||[])){if(!x||typeof x!=='object'||!x.id||!/^[\w.-]+$/.test(x.id))continue;const b={...x};delete b.id;
-        if(c==='photos'){const pf=z.file('fotos/'+x.id+'.jpg');if(!pf)continue;b.src='data:image/jpeg;base64,'+await pf.async('base64')}
+        if(c==='photos'){const pf=z.file('fotos/'+x.id+'.jpg');if(!pf)continue;const full=await pf.async('blob'),tf=z.file('thumbs/'+x.id+'.jpg'),th=tf?await tf.async('blob'):await shrink(full,320,.7);
+          await idbS('img','put',full,x.id);await idbS('thumb','put',th,x.id);dropThumb(x.id);delete b.src;delete b.asset;delete b.thumbAsset;b.local=true;
+          if(++nImp%25===0){UI.busy=`Backup wird eingelesen: ${nImp} Fotos …`;render()}}
         items.push([c,x.id,b])}
       UI.busy='Backup wird eingelesen …';render();await bulkPut(items);UI.busy='';render();toast('Backup eingelesen');
     });
@@ -770,7 +828,8 @@ function wipeDlg(){
     const all=b.dataset.w==='alles';closeDlg();
     const del_=[];for(const c of (all?COLLS:['sales','expenses','days','events']))for(const id of S[c].keys())del_.push([c,id]);
     if(!all)for(const f of S.photos.values())if(f.kind==='beleg')del_.push(['photos',f.id]);
-    for(const [c,id] of del_){S[c].delete(id);try{await idbDo('delete',c+'/'+id)}catch(x){}}
+    for(const [c,id] of del_){if(c==='photos')await dropPhotoFiles(S.photos.get(id));S[c].delete(id);try{await idbDo('delete',c+'/'+id)}catch(x){}}
+    pIdx=null;
     if(all){S.cats=DEF_CATS;S.quick=null;try{await idbDo('delete','settings/main')}catch(x){}}
     UI.done={};UI.wz=null;render();toast(all?'App ist leer':'Kasse geleert, Produkte bleiben');};
 }
@@ -797,10 +856,10 @@ async function exZ(){
   try{
     await loadLib(JSZIP,'JSZip');
     const z=new JSZip();let n=0;
-    for(const p of sorted())for(const [i,f] of photosOf(p.id).entries()){const r=await fetch(imgSrc(f));z.file(`${p.code}_${i+1}.jpg`,await r.blob());n++}
+    for(const p of sorted())for(const [i,f] of photosOf(p.id).entries()){const b=await fullBlob(f);if(b){z.file(`${p.code}_${i+1}.jpg`,b);n++}}
     const B=belegNr(),ex=[...S.expenses.values()];
-    for(const f of S.photos.values())if(f.kind==='beleg'){const e=ex.find(x=>x.receipt===f.id);const r=await fetch(imgSrc(f));z.file(`belege/${e?B[e.id]:f.id}.jpg`,await r.blob());n++}
-    for(const f of S.photos.values())if(f.kind!=='beleg'&&(!f.product||!S.products.has(f.product))){const r=await fetch(imgSrc(f));z.file(`unsortiert/${f.id}.jpg`,await r.blob());n++}
+    for(const f of S.photos.values())if(f.kind==='beleg'){const e=ex.find(x=>x.receipt===f.id);const b=await fullBlob(f);if(b){z.file(`belege/${e?B[e.id]:f.id}.jpg`,b);n++}}
+    for(const f of S.photos.values())if(f.kind!=='beleg'&&(!f.product||!S.products.has(f.product))){const b=await fullBlob(f);if(b){z.file(`unsortiert/${f.id}.jpg`,b);n++}}
     await save(`fotos-${stamp()}.zip`,await z.generateAsync({type:'blob'}));
   }catch(e){toast('ZIP konnte nicht erstellt werden.')}
 }
@@ -808,24 +867,25 @@ async function exZ(){
 /* ---------- events ---------- */
 document.addEventListener('click',async e=>{
   const t=e.target.closest('[data-act],[data-tab]');if(!t)return;
-  if(t.dataset.tab){UI.tab=t.dataset.tab;try{localStorage.setItem('ep_tab',UI.tab)}catch(x){}render();scrollTo(0,0);return}
+  if(t.dataset.tab){UI.tab=t.dataset.tab;UI.lim=150;try{localStorage.setItem('ep_tab',UI.tab)}catch(x){}render();scrollTo(0,0);return}
   const a=t.dataset.act,id=t.dataset.id,v=t.dataset.v;
   if(a==='close')closeDlg();
   else if(a==='cam'){camTarget=null;$('#fCam').click()}
   else if(a==='gal'){camTarget=null;$('#fGal').click()}
-  else if(a==='pv'){UI.photoView=v;render()}
-  else if(a==='pick'){const i=UI.sel.indexOf(id);i>=0?UI.sel.splice(i,1):UI.sel.push(id);render()}
+  else if(a==='pv'){UI.photoView=v;UI.lim=150;render()}
+  else if(a==='more'){UI.lim+=150;render()}
+  else if(a==='pick'){const i=UI.sel.indexOf(id);i>=0?UI.sel.splice(i,1):UI.sel.push(id);updateSel()}
   else if(a==='selClear'){UI.sel=[];render()}
   else if(a==='selNew')editProduct(null,[...UI.sel]);
   else if(a==='selEach')eachDlg([...UI.sel]);
   else if(a==='selAssign'){if(!S.products.size)toast('Noch keine Produkte – tippe „Neues Produkt“.');else assignDlg()}
-  else if(a==='selDel')ask(UI.sel.length+' Foto(s) endgültig löschen?','Löschen',async()=>{const ids=[...UI.sel];UI.sel=[];for(const fid of ids){const f=S.photos.get(fid);await del('photos',fid);if(f&&f.asset&&assets)try{await assets.delete(f.asset)}catch(x){}}toast('Gelöscht')});
+  else if(a==='selDel')ask(UI.sel.length+' Foto(s) endgültig löschen?','Löschen',async()=>{const ids=[...UI.sel];UI.sel=[];for(const fid of ids){const f=S.photos.get(fid);await del('photos',fid);await dropPhotoFiles(f)}toast('Gelöscht')});
   else if(a==='newP')editProduct(null);
   else if(a==='edit')editProduct(id);
   else if(a==='sell')sellDlg(id);
   else if(a==='free')sellDlg(null);
-  else if(a==='cat'){UI.cat=v;render()}
-  else if(a==='stf'){UI.status=v;render()}
+  else if(a==='cat'){UI.cat=v;UI.lim=150;render()}
+  else if(a==='stf'){UI.status=v;UI.lim=150;render()}
   else if(a==='undo')storno(id);
   else if(a==='xundo')stornoExp(id);
   else if(MARKT[a])MARKT[a](t,id,v);
@@ -836,7 +896,7 @@ document.addEventListener('click',async e=>{
     ask(`Kategorie „${c.n}“ (${c.p}) löschen?`,'Löschen',async()=>{await saveSettings({cats:S.cats.filter(x=>x.p!==v)});if(UI.cat===v)UI.cat='';toast('Kategorie gelöscht')})}
 });
 document.addEventListener('input',e=>{
-  if(['q','sq','msq'].includes(e.target.id)){const k=e.target.id;UI[k]=e.target.value;const pos=e.target.selectionStart;render();const el=$('#'+e.target.id);el.focus();try{el.setSelectionRange(pos,pos)}catch(x){}}
+  if(['q','sq','msq'].includes(e.target.id)){const k=e.target.id;UI[k]=e.target.value;const pos=e.target.selectionStart;UI.lim=150;renderNow();const el=$('#'+e.target.id);el.focus();try{el.setSelectionRange(pos,pos)}catch(x){}}
 });
 document.addEventListener('change',e=>{if(e.target.id==='day'&&e.target.value){UI.day=e.target.value;render()}});
 
