@@ -336,7 +336,7 @@ function vMehr(){
   <div class="box"><b>Buchhaltung als Excel</b>
   <p class="mut small">Eine Datei mit Kassenbuch, Kassenberichten pro Markttag, Einnahmen, Ausgaben, EÜR-Übersicht und Warenbestand. Fürs Finanzamt: Kassenaufzeichnungen und Belege müssen 8 bis 10 Jahre aufbewahrt werden. Ladet die Excel-Datei und die Fotos (mit Belegen) nach jedem Markt herunter und speichert sie an einem sicheren Ort.</p>
   <div class="row"><button class="pri" data-act="exX">Alles als Excel</button><button data-act="xNew">Ausgabe erfassen</button></div></div>
-  <div class="box"><b>QR-Etiketten</b><p class="mut small">Erzeugt eine Druckdatei mit einem Etikett pro verfügbarem Produkt (Nummer, Name, Preis, QR-Code). Auf dem Markt scannt ihr das Etikett mit der normalen Kamera-App des Handys: Die App öffnet sich direkt beim Verkauf dieses Stücks. Alternativ in der App „QR-Code scannen“ tippen und das Etikett fotografieren.</p><button data-act="exL">Etiketten erstellen</button></div>
+  <div class="box"><b>QR-Etiketten</b><p class="mut small">Druckdatei mit Chargennummer und QR-Code, passend auf A4-Etikettenbögen (klein: 38 × 21,2 mm, 65 Stück pro Bogen, oder groß: 70 × 37 mm). Wählbar: Kategorie, nur neue Produkte, Startfeld für angebrochene Bögen. Auf dem Markt mit der Kamera-App scannen, dann öffnet sich der Verkauf.</p><button data-act="exL">Etiketten drucken …</button></div>
   <div class="box"><b>Datensicherung</b>
   <p class="mut small">${mode==='local'?'Alle Daten liegen nur auf diesem Handy. Das Komplett-Backup (ZIP mit allen Produkten, Fotos, Verkäufen und Belegen) sichert alles und überträgt es auf ein anderes Handy: dort unter „Backup einlesen“ öffnen.':'Das Komplett-Backup ist eine ZIP-Datei mit allen Daten und Fotos.'}</p>
   <div class="row"><button class="pri" data-act="bkOut">Komplett-Backup speichern</button>${mode==='local'?'<button data-act="bkIn">Backup einlesen</button>':''}</div></div>
@@ -774,15 +774,50 @@ async function exXlsx(sid){
   if(ok&&!sid){UI.done.x=true;render()}
 }
 /* --- QR-Etiketten (HTML-Datei zum Drucken) --- */
-async function exLabels(){
-  const ps=sorted().filter(p=>p.status!=='verkauft');if(!ps.length){toast('Keine verfügbaren Produkte');return}
-  let qrcode;try{qrcode=await loadLib('https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js','qrcode')}catch(e){toast('QR-Modul lädt nicht (kein Netz?)');return}
-  const svg=t=>{const q=qrcode(0,'M');q.addData(APP_URL+'#verkauf-'+t);q.make();return q.createSvgTag({cellSize:4,margin:0,scalable:true})};
-  const lab=ps.map(p=>`<div class="l">${svg(String(p.code))}<div><b>${esc(p.code)}</b><span>${esc(p.name||catOf(p.cat).n)}</span><i>${esc(eur(p.price))}</i></div></div>`).join('');
-  const html=`<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><title>QR-Etiketten</title><style>@page{size:A4;margin:10mm 0 0 0}body{margin:0;font-family:Arial,sans-serif}.g{display:grid;grid-template-columns:repeat(3,70mm);grid-auto-rows:37mm}.l{display:flex;gap:3mm;align-items:center;padding:3mm 4mm;box-sizing:border-box;overflow:hidden;break-inside:avoid;border:0.2mm dashed #ccc}.l svg{width:26mm;height:26mm;flex:none}.l div{display:flex;flex-direction:column;min-width:0}.l b{font-size:15pt}.l span{font-size:8pt;color:#444;overflow:hidden;max-height:2.4em}.l i{font-style:normal;font-weight:bold;font-size:12pt;margin-top:1mm}p{font-size:10pt;margin:4mm}@media print{p{display:none}.l{border:0}}</style></head><body><p>${ps.length} Etiketten. Im Browser drucken (Strg+P bzw. Teilen → Drucken), Format A4, Skalierung 100 %. Passt auf Etikettenbögen 3 × 8 (70 × 37 mm). Die QR-Codes lassen sich mit der normalen Kamera-App scannen und öffnen direkt den Verkauf.</p><div class="g">${lab}</div></body></html>`;
-  await save(`qr-etiketten-${stamp()}.html`,html);
+/* --- QR-Etiketten: exakt auf Etikettenbögen (A4) --- */
+const SHEETS={
+  s65:{n:'Klein: 38 × 21,2 mm, 65 pro Bogen (z. B. Avery Zweckform 3666)',cols:5,rows:13,w:38.1,h:21.2,top:10.7,left:4.75,gx:2.5,gy:0,qr:17},
+  l24:{n:'Groß: 70 × 37 mm, 24 pro Bogen (z. B. Avery Zweckform 3474)',cols:3,rows:8,w:70,h:37,top:0,left:0,gx:0,gy:0,qr:28}
+};
+function exLabels(){
+  const cats=S.cats.filter(c=>[...S.products.values()].some(p=>p.cat===c.p&&p.status!=='verkauft'));
+  let lb={};try{lb=JSON.parse(localStorage.getItem('ep_lbl')||'{}')}catch(e){}
+  openDlg('QR-Etiketten drucken',`<label for="ls">Etikettenbogen</label><select id="ls">${Object.entries(SHEETS).map(([k,v])=>`<option value="${k}" ${k===(lb.s||'s65')?'selected':''}>${esc(v.n)}</option>`).join('')}</select>
+  <label for="lc">Welche Produkte?</label><select id="lc"><option value="">Alle verfügbaren</option>${cats.map(c=>`<option value="${esc(c.p)}">${esc(c.p)} · ${esc(c.n)}</option>`).join('')}</select>
+  <label class="chk2" style="padding-left:0"><input type="checkbox" id="lnew" checked>Nur Produkte, für die noch kein Etikett gedruckt wurde</label>
+  <label class="chk2" style="padding-left:0"><input type="checkbox" id="lqty">Ein Etikett pro Stück (bei Stückzahl über 1)</label>
+  <label class="chk2" style="padding-left:0"><input type="checkbox" id="lpr" ${lb.pr?'checked':''}>Preis mit aufdrucken</label>
+  <div class="two"><div><label for="lst">Starten bei Feld</label><input id="lst" type="number" min="1" value="1" inputmode="numeric"></div><div><label>Anzahl</label><div class="big2" id="lcount"></div></div></div>
+  <p class="mut small">Für angebrochene Bögen: Felder werden zeilenweise gezählt, links oben ist 1.</p>
+  <details><summary class="small">Feinjustierung, falls der Druck leicht verrutscht</summary><div class="two"><div><label for="ldy">Nach unten (mm)</label><input id="ldy" inputmode="decimal" value="${esc(lb.dy||0)}"></div><div><label for="ldx">Nach rechts (mm)</label><input id="ldx" inputmode="decimal" value="${esc(lb.dx||0)}"></div></div><p class="mut small">Negative Werte schieben nach oben bzw. links. Tipp: Erst auf normales Papier drucken und gegen den Bogen ans Licht halten.</p></details>
+  <button class="pri" style="width:100%;margin-top:12px" id="lok">Druckdatei erstellen</button>`);
+  const pick=()=>{const c=$('#lc').value,nw=$('#lnew').checked,qt=$('#lqty').checked;const ps=sorted().filter(p=>p.status!=='verkauft'&&(!c||p.cat===c)&&(!nw||!p.lbl));
+    const out=[];for(const p of ps){const n=qt?Math.max(1,Number(p.qty)||1):1;for(let i=0;i<n;i++)out.push(p)}return {ps,out}};
+  const cnt=()=>{const {out}=pick(),sh=SHEETS[$('#ls').value],per=sh.cols*sh.rows,st=Math.min(per,Math.max(1,parseInt($('#lst').value)||1));const pages=Math.ceil((out.length+st-1)/per)||0;$('#lcount').textContent=out.length+(out.length?` (${pages} ${pages===1?'Bogen':'Bögen'})`:'')};
+  cnt();['#ls','#lc','#lnew','#lqty','#lst'].forEach(i=>{$(i).onchange=cnt;$(i).oninput=cnt});
+  $('#lok').onclick=async()=>{const {ps,out}=pick();if(!out.length){toast('Keine passenden Produkte. Haken bei „Nur … noch kein Etikett“ entfernen?');return}
+    const cfg={s:$('#ls').value,pr:$('#lpr').checked,dx:num($('#ldx').value),dy:num($('#ldy').value)};try{localStorage.setItem('ep_lbl',JSON.stringify(cfg))}catch(e){}
+    const st=Math.max(1,parseInt($('#lst').value)||1);closeDlg();
+    const ok=await buildLabels(out,SHEETS[cfg.s],st,cfg);
+    if(ok){for(const p of ps){const cur=S.products.get(p.id);if(cur&&!cur.lbl)await put('products',p.id,{...cur,lbl:Date.now()})}}};
 }
-
+async function buildLabels(items,sh,start,cfg){
+  let qrcode;try{qrcode=await loadLib('https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js','qrcode')}catch(e){toast('QR-Modul lädt nicht (kein Netz?)');return false}
+  const svg=t=>{const q=qrcode(0,'L');q.addData(APP_URL+'#verkauf-'+t);q.make();return q.createSvgTag({cellSize:4,margin:0,scalable:true})};
+  const per=sh.cols*sh.rows,cells=[];const qrs={};
+  let pos=Math.min(per,Math.max(1,start))-1;
+  for(const p of items){const pg=Math.floor(pos/per),k=pos%per,r=Math.floor(k/sh.cols),c=k%sh.cols;
+    const x=sh.left+c*(sh.w+sh.gx)+cfg.dx,y=sh.top+r*(sh.h+sh.gy)+cfg.dy;
+    (cells[pg]=cells[pg]||[]).push(`<div class="l" style="left:${x.toFixed(2)}mm;top:${y.toFixed(2)}mm">${qrs[p.code]||(qrs[p.code]=svg(String(p.code)))}<div class="t"><b>${esc(p.code)}</b>${cfg.pr&&num(p.price)?`<i>${esc(eur(p.price))}</i>`:''}</div></div>`);pos++}
+  const big=sh.w>50,pad=big?3:1.6;
+  const css=`@page{size:210mm 297mm;margin:0}*{box-sizing:border-box}html,body{margin:0;padding:0}body{font-family:Arial,Helvetica,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.p{position:relative;width:210mm;height:297mm;overflow:hidden;page-break-after:always;break-after:page}.p:last-child{page-break-after:auto;break-after:auto}
+.l{position:absolute;width:${sh.w}mm;height:${sh.h}mm;display:flex;align-items:center;gap:${big?3:1.5}mm;padding:0 ${pad}mm;overflow:hidden}
+.l svg{width:${sh.qr}mm;height:${sh.qr}mm;flex:none}.t{display:flex;flex-direction:column;min-width:0}.t b{font-size:${big?16:9.5}pt;letter-spacing:.02em;white-space:nowrap}.t i{font-style:normal;font-size:${big?12:8}pt;margin-top:.6mm;white-space:nowrap}
+.hint{font:11pt Arial;padding:6mm 8mm;background:#fff6d6;border-bottom:1px solid #e0c96b}@media print{.hint{display:none}.l{outline:0}}@media screen{body{background:#ddd}.p{background:#fff;margin:6mm auto;box-shadow:0 1px 6px rgba(0,0,0,.3)}.l{outline:.2mm dashed #bbb}}`;
+  const html=`<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><title>QR-Etiketten</title><style>${css}</style></head><body><div class="hint"><b>${items.length} Etiketten auf ${cells.length} ${cells.length===1?'Bogen':'Bögen'}</b> · ${esc(sh.n)}.<br>Drucken mit <b>Papierformat A4, Skalierung 100 % („Tatsächliche Größe“), nicht „An Seite anpassen“</b>, Ränder „Keine“, Kopf- und Fußzeilen aus. Erst einen Probedruck auf normales Papier machen und gegen den Bogen halten.</div>${cells.map(c=>`<div class="p">${c.join('')}</div>`).join('')}</body></html>`;
+  return await save(`qr-etiketten-${stamp()}.html`,html);
+}
 /* ---------- Komplett-Backup (ZIP), Import, Leeren ---------- */
 const JSZIP='https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js';
 async function backupOut(){
